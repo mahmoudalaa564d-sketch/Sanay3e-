@@ -26,6 +26,142 @@ namespace Sanay3y.API.Controllers
             _context = context;
         }
 
+        // GET: api/ArtisanOffers/available-requests
+        // Get customer requests available for the current artisan.
+        [HttpGet("available-requests")]
+        public async Task<IActionResult> GetAvailableRequests(
+            CancellationToken cancellationToken)
+        {
+            if (!TryGetUserId(out int artisanUserId))
+            {
+                return Unauthorized(new
+                {
+                    message = "تعذر تحديد حساب الصنايعي من رمز الدخول."
+                });
+            }
+
+            // Load artisan account and registered specialties.
+            var artisan = await _context.Users
+                .Include(u => u.ArtisanProfile)
+                    .ThenInclude(p => p!.Specialties)
+                .FirstOrDefaultAsync(
+                    u => u.Id == artisanUserId,
+                    cancellationToken);
+
+            if (artisan == null || artisan.Role != "Artisan")
+            {
+                return Forbid();
+            }
+
+            if (artisan.AccountStatus != "Active" ||
+                artisan.ArtisanProfile == null ||
+                artisan.ArtisanProfile.ApprovalStatus != "Approved")
+            {
+                return StatusCode(403, new
+                {
+                    message = "يجب تفعيل حساب الصنايعي واعتماده من الإدارة لعرض الطلبات المتاحة."
+                });
+            }
+
+            var profile = artisan.ArtisanProfile;
+
+            // Get artisan specialty names.
+            var specialtyNames = profile.Specialties
+                .Select(s => s.Name.Trim())
+                .Where(name => name != string.Empty)
+                .Distinct()
+                .ToList();
+
+            if (!specialtyNames.Any())
+            {
+                return Ok(new
+                {
+                    count = 0,
+                    requests = new object[0],
+                    message = "لم يتم تسجيل تخصصات لحسابك حتى الآن."
+                });
+            }
+
+            // Primary service area from artisan profile.
+            var primaryGovernorate = profile.Governorate;
+            var primaryCenter = profile.Center;
+            var primaryVillage = profile.Village;
+
+            // Get requests matching artisan specialties and service areas.
+            var requests = await _context.ServiceRequests
+                .AsNoTracking()
+                .Where(r =>
+                    r.Status == "PendingOffers" &&
+
+                    // Request specialty must match artisan specialty.
+                    specialtyNames.Contains(r.Specialty.Name) &&
+
+                    // Request must not have an accepted offer.
+                    !_context.ServiceOffers.Any(o =>
+                        o.ServiceRequestId == r.Id &&
+                        o.Status == "Accepted") &&
+
+                    // Current artisan must not have submitted an offer before.
+                    !_context.ServiceOffers.Any(o =>
+                        o.ServiceRequestId == r.Id &&
+                        o.ArtisanUserId == artisanUserId) &&
+
+                    // Request location must match one of artisan's service areas
+                    // or the primary location saved in ArtisanProfile.
+                    (
+                        _context.ArtisanServiceAreas.Any(a =>
+                            a.ArtisanUserId == artisanUserId &&
+                            a.Governorate == r.Governorate &&
+                            a.Center == r.City &&
+                            a.Village == (r.District ?? ""))
+
+                        ||
+
+                        (
+                            primaryGovernorate != null &&
+                            primaryCenter != null &&
+                            primaryVillage != null &&
+                            r.Governorate == primaryGovernorate &&
+                            r.City == primaryCenter &&
+                            (r.District ?? "") == primaryVillage
+                        )
+                    )
+                )
+                .OrderByDescending(r => r.CreatedAtUtc)
+                .Select(r => new
+                {
+                    r.Id,
+                    r.RequestNumber,
+
+                    SpecialtyName = r.Specialty.Name,
+                    r.ServiceTypeName,
+
+                    r.ProblemDescription,
+                    r.AdditionalNotes,
+
+                    r.IsAsSoonAsPossible,
+                    r.ScheduledAtUtc,
+
+                    // Show general location only.
+                    r.Governorate,
+                    City = r.City,
+                    District = r.District,
+
+                    // Do not expose the customer's exact address
+                    // before the customer accepts an artisan's offer.
+                    HasAttachments = r.Attachments.Any(),
+
+                    r.CreatedAtUtc
+                })
+                .ToListAsync(cancellationToken);
+
+            return Ok(new
+            {
+                count = requests.Count,
+                requests
+            });
+        }
+
         // POST: api/ArtisanOffers/requests/1/offers
         // Artisan sends an offer and the customer receives a notification.
         [HttpPost("requests/{requestId:int}/offers")]
