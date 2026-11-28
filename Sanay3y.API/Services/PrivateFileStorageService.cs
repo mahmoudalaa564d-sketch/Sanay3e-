@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.IO;
 using System.Threading;
@@ -155,6 +155,65 @@ namespace Sanay3y.API.Services
 
             throw new InvalidDataException(
                 "Only valid JPEG and PNG image signatures are accepted.");
+        }
+
+
+        public Task<(Stream Stream, string ContentType)?> OpenReadAsync(
+            string storageKey,
+            CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrWhiteSpace(storageKey))
+            {
+                return Task.FromResult<(Stream Stream, string ContentType)?>(null);
+            }
+
+            var relativePath = storageKey.Replace(
+                '/',
+                Path.DirectorySeparatorChar);
+
+            var fullPath = Path.GetFullPath(
+                Path.Combine(_rootPath, relativePath));
+
+            var rootPrefix = _rootPath.TrimEnd(
+                Path.DirectorySeparatorChar,
+                Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+
+            var comparison = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+
+            if (!fullPath.StartsWith(rootPrefix, comparison))
+            {
+                throw new InvalidOperationException(
+                    "Invalid private storage key.");
+            }
+
+            var extension = Path.GetExtension(fullPath).ToLowerInvariant();
+
+            var contentType = extension switch
+            {
+                ".jpg" or ".jpeg" => "image/jpeg",
+                ".png" => "image/png",
+                _ => throw new InvalidOperationException(
+                    "Unsupported private image type.")
+            };
+
+            if (!File.Exists(fullPath))
+            {
+                return Task.FromResult<(Stream Stream, string ContentType)?>(null);
+            }
+
+            Stream stream = new FileStream(
+                fullPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                81920,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+            return Task.FromResult<(Stream Stream, string ContentType)?>(
+                (stream, contentType));
         }
 
         public Task DeleteAsync(string storageKey)

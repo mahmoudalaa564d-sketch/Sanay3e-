@@ -1,4 +1,5 @@
-﻿using System;
+﻿
+using System;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
@@ -71,6 +72,16 @@ namespace Sanay3y.API.Controllers
                 });
             }
 
+            // Require verified email or phone before activation.
+            if (!profile.User.IsEmailVerified &&
+                !profile.User.IsPhoneVerified)
+            {
+                return BadRequest(new
+                {
+                    message = "The artisan must verify an email address or phone number before approval."
+                });
+            }
+
             var adminIdValue = User.FindFirstValue(
                 ClaimTypes.NameIdentifier);
 
@@ -140,6 +151,16 @@ namespace Sanay3y.API.Controllers
                 return BadRequest(new
                 {
                     message = "This artisan is not waiting for approval."
+                });
+            }
+
+            // Require verified email or phone before processing rejection.
+            if (!profile.User.IsEmailVerified &&
+                !profile.User.IsPhoneVerified)
+            {
+                return BadRequest(new
+                {
+                    message = "The artisan must verify an email address or phone number before review."
                 });
             }
 

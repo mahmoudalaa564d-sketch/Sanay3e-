@@ -4,6 +4,7 @@ using System.Linq;
 using System.Security.Claims;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http;
@@ -16,14 +17,16 @@ using Microsoft.IdentityModel.Tokens;
 using Scalar.AspNetCore;
 using Sanay3y.API.Data;
 using Sanay3y.API.Services;
+using Sanay3y.API.Models;
 
 namespace Sanay3y.API
 {
     public class Program
     {
-        public static void Main(string[] args)
+        public static async Task Main(string[] args)
         {
             var builder = WebApplication.CreateBuilder(args);
+
             builder.Services.AddCors(options =>
             {
                 options.AddPolicy("AllowFrontend", policy =>
@@ -34,6 +37,7 @@ namespace Sanay3y.API
                         .AllowAnyMethod();
                 });
             });
+
             // 1. JWT configuration
             var jwtKey = builder.Configuration["Jwt:Key"]
                 ?? throw new InvalidOperationException(
@@ -64,7 +68,6 @@ namespace Sanay3y.API
 
             builder.Services.AddSingleton<PrivateFileStorageService>();
 
-            // HTTP client for external APIs, including Paymob
             builder.Services.AddHttpClient();
 
             // 4. Structured error responses
@@ -177,7 +180,6 @@ namespace Sanay3y.API
                                 new SymmetricSecurityKey(
                                     Encoding.UTF8.GetBytes(jwtKey)),
 
-                            // Accept only the algorithm used by JwtService
                             ValidAlgorithms = new[]
                             {
                                 SecurityAlgorithms.HmacSha256
@@ -213,7 +215,7 @@ namespace Sanay3y.API
                                     .GetRequiredService<
                                         ApplicationDbContext>();
 
-                            Sanay3y.API.Models.User? user;
+                            User? user;
 
                             try
                             {
@@ -237,8 +239,6 @@ namespace Sanay3y.API
                                     ex,
                                     "Failed to validate account status for JWT.");
 
-                                // Fail closed if account status
-                                // cannot be checked.
                                 context.Fail(
                                     "Account status could not be verified.");
                                 return;
@@ -251,8 +251,7 @@ namespace Sanay3y.API
                                 return;
                             }
 
-                            // Refresh role from the database instead
-                            // of trusting an old JWT role claim.
+                            // Refresh role from the database
                             var identity =
                                 principal?.Identity as ClaimsIdentity;
 
@@ -292,10 +291,78 @@ namespace Sanay3y.API
 
             var app = builder.Build();
 
-            // 10. Handle unexpected errors
+            // 10. Create initial Admin if one does not exist
+            using (var scope = app.Services.CreateScope())
+            {
+                var services = scope.ServiceProvider;
+
+                var dbContext =
+                    services.GetRequiredService<ApplicationDbContext>();
+
+                var existingAdmin = await dbContext.Users
+                    .AnyAsync(u => u.Role == "Admin");
+
+                if (!existingAdmin)
+                {
+                    var adminEmail =
+                        builder.Configuration["Admin:Email"];
+
+                    var adminPassword =
+                        builder.Configuration["Admin:Password"];
+
+                    if (string.IsNullOrWhiteSpace(adminEmail) ||
+                        string.IsNullOrWhiteSpace(adminPassword))
+                    {
+                        throw new InvalidOperationException(
+                            "Admin credentials are missing. Configure Admin:Email and Admin:Password using User Secrets.");
+                    }
+
+                    adminEmail =
+                        adminEmail.Trim().ToLowerInvariant();
+
+                    var emailAlreadyUsed =
+                        await dbContext.Users.AnyAsync(
+                            u => u.Email == adminEmail);
+
+                    if (emailAlreadyUsed)
+                    {
+                        throw new InvalidOperationException(
+                            "The configured admin email is already used by another account.");
+                    }
+
+                    var passwordService =
+                        services.GetRequiredService<PasswordService>();
+
+                    var admin = new User
+                    {
+                        FullName = "System Administrator",
+                        Email = adminEmail,
+                        PhoneNumber = null,
+                        PasswordHash =
+                            passwordService.HashPassword(adminPassword),
+                        Role = "Admin",
+                        AccountStatus = "Active",
+                        IsEmailVerified = true,
+                        IsPhoneVerified = false,
+                        CreatedAtUtc = DateTime.UtcNow
+                    };
+
+                    dbContext.Users.Add(admin);
+
+                    await dbContext.SaveChangesAsync();
+
+                    var logger =
+                        services.GetRequiredService<ILogger<Program>>();
+
+                    logger.LogInformation(
+                        "Initial administrator account created.");
+                }
+            }
+
+            // 11. Handle unexpected errors
             app.UseExceptionHandler();
 
-            // 11. Security headers
+            // 12. Security headers
             app.Use(async (context, next) =>
             {
                 context.Response.Headers["X-Content-Type-Options"] =
@@ -313,20 +380,20 @@ namespace Sanay3y.API
                 await next();
             });
 
-            // 12. HSTS in production only
+            // 13. HSTS in production only
             if (!app.Environment.IsDevelopment())
             {
                 app.UseHsts();
             }
 
-            // 13. API documentation in Development only
+            // 14. API documentation in Development only
             if (app.Environment.IsDevelopment())
             {
                 app.MapOpenApi();
                 app.MapScalarApiReference();
             }
 
-            // 14. Middleware pipeline
+            // 15. Middleware pipeline
             app.UseHttpsRedirection();
 
             app.UseRouting();
@@ -335,10 +402,9 @@ namespace Sanay3y.API
             app.UseAuthentication();
             app.UseAuthorization();
 
-            // 15. Application endpoints
+            // 16. Application endpoints
             app.MapControllers();
 
-            // Liveness: confirms the application responds
             app.MapHealthChecks("/health");
 
             // Readiness: checks SQL Server connectivity

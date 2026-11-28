@@ -1,4 +1,5 @@
-﻿using System;
+﻿
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -317,11 +318,13 @@ namespace Sanay3y.API.Controllers
                 });
             }
 
+            // Step 1: Clear all previous default addresses.
             var currentDefaultAddresses =
                 await _context.CustomerAddresses
                     .Where(a =>
                         a.CustomerUserId == customerId &&
-                        a.IsDefault)
+                        a.IsDefault &&
+                        a.Id != id)
                     .ToListAsync();
 
             foreach (var currentAddress in currentDefaultAddresses)
@@ -329,9 +332,14 @@ namespace Sanay3y.API.Controllers
                 currentAddress.IsDefault = false;
             }
 
+            // Save the old default changes first.
+            await _context.SaveChangesAsync();
+
+            // Step 2: Set the requested address as default.
             address.IsDefault = true;
 
             await _context.SaveChangesAsync();
+
             await transaction.CommitAsync();
 
             return Ok(new
@@ -726,7 +734,6 @@ namespace Sanay3y.API.Controllers
 
             var now = DateTime.UtcNow;
 
-            // Get the artisan who owns the accepted offer, if any.
             var acceptedArtisanUserId =
                 await _context.ServiceOffers
                     .Where(o =>
@@ -735,8 +742,6 @@ namespace Sanay3y.API.Controllers
                     .Select(o => (int?)o.ArtisanUserId)
                     .FirstOrDefaultAsync(cancellationToken);
 
-            // Update the request only if it is still in a cancellable state.
-            // This protects against a concurrent start-work operation.
             var updatedRequests =
                 await _context.ServiceRequests
                     .Where(r =>
@@ -761,7 +766,6 @@ namespace Sanay3y.API.Controllers
                 });
             }
 
-            // Withdraw pending and accepted offers related to this request.
             await _context.ServiceOffers
                 .Where(o =>
                     o.ServiceRequestId == id &&
@@ -773,7 +777,6 @@ namespace Sanay3y.API.Controllers
                         .SetProperty(o => o.UpdatedAtUtc, now),
                     cancellationToken);
 
-            // Notify the customer.
             var customerNotification = new Notification
             {
                 UserId = customerId,
@@ -789,7 +792,6 @@ namespace Sanay3y.API.Controllers
 
             _context.Notifications.Add(customerNotification);
 
-            // Notify the artisan who had the accepted offer, if one exists.
             Notification? artisanNotification = null;
 
             if (acceptedArtisanUserId.HasValue)

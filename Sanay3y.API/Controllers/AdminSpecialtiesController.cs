@@ -1,4 +1,4 @@
-﻿
+
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -177,6 +177,7 @@ namespace Sanay3y.API.Controllers
         [StringLength(500)]
         public string? Description { get; set; }
 
+        [Range(0, 10000)]
         public int SortOrder { get; set; }
     }
 
