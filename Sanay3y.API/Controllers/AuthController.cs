@@ -1,10 +1,12 @@
 ﻿
 using System;
+using System.Data;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Data.SqlClient;
@@ -12,6 +14,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Sanay3y.API.Data;
 using Sanay3y.API.DTOs;
+using Sanay3y.API.DTOs.Auth;
 using Sanay3y.API.Models;
 using Sanay3y.API.Services;
 
@@ -22,25 +25,32 @@ namespace Sanay3y.API.Controllers
     public class AuthController : ControllerBase
     {
         private const string CurrentArtisanTermsVersion = "v1.0";
+        private const string PasswordResetChannel = "PasswordReset";
 
         private readonly ApplicationDbContext _context;
         private readonly PasswordService _passwordService;
         private readonly JwtService _jwtService;
         private readonly PrivateFileStorageService _privateFileStorage;
         private readonly ILogger<AuthController> _logger;
+        private readonly OtpService _otpService;
+        private readonly IWebHostEnvironment _environment;
 
         public AuthController(
             ApplicationDbContext context,
             PasswordService passwordService,
             JwtService jwtService,
             PrivateFileStorageService privateFileStorage,
-            ILogger<AuthController> logger)
+            ILogger<AuthController> logger,
+            OtpService otpService,
+            IWebHostEnvironment environment)
         {
             _context = context;
             _passwordService = passwordService;
             _jwtService = jwtService;
             _privateFileStorage = privateFileStorage;
             _logger = logger;
+            _otpService = otpService;
+            _environment = environment;
         }
 
         // Register a customer.
@@ -111,7 +121,7 @@ namespace Sanay3y.API.Controllers
             {
                 message =
                     "Registration created. Contact verification is required.",
-                userId = user.Id,//ll
+                userId = user.Id,
                 role = user.Role,
                 accountStatus = user.AccountStatus
             });
@@ -206,23 +216,17 @@ namespace Sanay3y.API.Controllers
                     User = user,
                     Profession = request.Profession.Trim(),
                     ExperienceYears = request.ExperienceYears,
-
-                    // Retain the legacy field for compatibility.
                     ServiceArea = request.Center.Trim(),
-
                     Bio = request.Bio.Trim(),
                     ProfileImagePath = profileImagePath,
                     NationalIdFrontPath = nationalIdFrontPath,
                     NationalIdBackPath = nationalIdBackPath,
-
                     Governorate = request.Governorate.Trim(),
                     Center = request.Center.Trim(),
                     Village = request.Village.Trim(),
-
                     TermsAccepted = request.TermsAccepted,
                     TermsAcceptedAtUtc = DateTime.UtcNow,
                     TermsVersion = CurrentArtisanTermsVersion,
-
                     ApprovalStatus = "Pending"
                 };
 
@@ -277,7 +281,6 @@ namespace Sanay3y.API.Controllers
                     });
                 }
 
-                // Return a safe summary. Never return private document paths.
                 return StatusCode(201, new
                 {
                     message =
@@ -292,11 +295,9 @@ namespace Sanay3y.API.Controllers
                         user.FullName,
                         user.Email,
                         user.PhoneNumber,
-
                         artisanProfile.Profession,
                         artisanProfile.ExperienceYears,
                         artisanProfile.Bio,
-
                         artisanProfile.Governorate,
                         artisanProfile.Center,
                         artisanProfile.Village,
@@ -321,7 +322,6 @@ namespace Sanay3y.API.Controllers
 
                         profileImageUploaded = true,
                         identityDocumentsUploaded = true,
-
                         artisanProfile.TermsAccepted,
                         artisanProfile.TermsAcceptedAtUtc,
                         artisanProfile.TermsVersion
@@ -394,7 +394,7 @@ namespace Sanay3y.API.Controllers
                 {
                     message =
                         "Your account is not active yet or is waiting for approval.",
-                        userId = user.Id,
+                    userId = user.Id,
                     role = user.Role,
                     accountStatus = user.AccountStatus
                 });
@@ -415,6 +415,387 @@ namespace Sanay3y.API.Controllers
                     user.PhoneNumber,
                     user.Role
                 }
+            });
+        }
+
+        // POST: api/Auth/forgot-password
+        [EnableRateLimiting("OtpRequestPolicy")]
+        [HttpPost("forgot-password")]
+        public async Task<IActionResult> ForgotPassword(
+            [FromBody] ForgotPasswordRequest request,
+            CancellationToken cancellationToken)
+        {
+            const string genericMessage =
+                "If the account exists and the contact method is verified, password reset instructions will be available.";
+
+            // Email/SMS providers are not configured yet.
+            if (!_environment.IsDevelopment())
+            {
+                return StatusCode(501, new
+                {
+                    message =
+                        "Password reset delivery is not configured yet."
+                });
+            }
+
+            var identifier = request.Identifier.Trim();
+
+            if (string.IsNullOrWhiteSpace(identifier))
+            {
+                return Ok(new { message = genericMessage });
+            }
+
+            var isEmail = identifier.Contains('@');
+
+            var normalizedIdentifier = isEmail
+                ? identifier.ToLowerInvariant()
+                : identifier;
+
+            var now = DateTime.UtcNow;
+
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable,
+                    cancellationToken);
+
+            User? user;
+
+            if (isEmail)
+            {
+                user = await _context.Users.FirstOrDefaultAsync(
+                    u => u.Email == normalizedIdentifier &&
+                         u.IsEmailVerified,
+                    cancellationToken);
+            }
+            else
+            {
+                user = await _context.Users.FirstOrDefaultAsync(
+                    u => u.PhoneNumber == normalizedIdentifier &&
+                         u.IsPhoneVerified,
+                    cancellationToken);
+            }
+
+            if (user == null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return Ok(new { message = genericMessage });
+            }
+
+            // Enforce a 60-second cooldown.
+            var recentlyRequested =
+                await _context.OtpVerifications.AnyAsync(
+                    o => o.UserId == user.Id &&
+                         o.Channel == PasswordResetChannel &&
+                         o.CreatedAtUtc > now.AddSeconds(-60),
+                    cancellationToken);
+
+            if (recentlyRequested)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return Ok(new { message = genericMessage });
+            }
+
+            // Invalidate previous unused password-reset codes.
+            await _context.OtpVerifications
+                .Where(o =>
+                    o.UserId == user.Id &&
+                    o.Channel == PasswordResetChannel &&
+                    o.UsedAtUtc == null)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(
+                        o => o.UsedAtUtc,
+                        (DateTime?)now),
+                    cancellationToken);
+
+            var code = _otpService.GenerateCode();
+
+            var otp = new OtpVerification
+            {
+                UserId = user.Id,
+                Channel = PasswordResetChannel,
+                CodeHash = _otpService.HashCode(code),
+                TargetValue = normalizedIdentifier,
+                CreatedAtUtc = now,
+                ExpiresAtUtc = now.AddMinutes(5),
+                Attempts = 0
+            };
+
+            _context.OtpVerifications.Add(otp);
+
+            await _context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            // Development only. Read the code in Visual Studio Output.
+            _logger.LogWarning(
+                "Development password reset OTP for UserId {UserId}: {OtpCode}",
+                user.Id,
+                code);
+
+            return Ok(new
+            {
+                message = genericMessage,
+                expiresInSeconds = 300
+            });
+        }
+
+        // POST: api/Auth/verify-reset-otp
+        [EnableRateLimiting("OtpVerifyPolicy")]
+        [HttpPost("verify-reset-otp")]
+        public async Task<IActionResult> VerifyResetOtp(
+            [FromBody] VerifyResetOtpRequest request,
+            CancellationToken cancellationToken)
+        {
+            if (!_environment.IsDevelopment())
+            {
+                return StatusCode(501, new
+                {
+                    message =
+                        "Password reset delivery is not configured yet."
+                });
+            }
+
+            var identifier = request.Identifier.Trim();
+            var isEmail = identifier.Contains('@');
+
+            var normalizedIdentifier = isEmail
+                ? identifier.ToLowerInvariant()
+                : identifier;
+
+            var now = DateTime.UtcNow;
+
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable,
+                    cancellationToken);
+
+            User? user;
+
+            if (isEmail)
+            {
+                user = await _context.Users.FirstOrDefaultAsync(
+                    u => u.Email == normalizedIdentifier &&
+                         u.IsEmailVerified,
+                    cancellationToken);
+            }
+            else
+            {
+                user = await _context.Users.FirstOrDefaultAsync(
+                    u => u.PhoneNumber == normalizedIdentifier &&
+                         u.IsPhoneVerified,
+                    cancellationToken);
+            }
+
+            if (user == null)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return BadRequest(new
+                {
+                    message = "Invalid or expired verification code."
+                });
+            }
+
+            var otp = await _context.OtpVerifications
+                .AsNoTracking()
+                .Where(o =>
+                    o.UserId == user.Id &&
+                    o.Channel == PasswordResetChannel &&
+                    o.TargetValue == normalizedIdentifier &&
+                    o.UsedAtUtc == null)
+                .OrderByDescending(o => o.CreatedAtUtc)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (otp == null ||
+                otp.ExpiresAtUtc <= now ||
+                otp.Attempts >= 5)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return BadRequest(new
+                {
+                    message = "Invalid or expired verification code."
+                });
+            }
+
+            // Every verification attempt counts.
+            var attemptsUpdated =
+                await _context.OtpVerifications
+                    .Where(o =>
+                        o.Id == otp.Id &&
+                        o.UserId == user.Id &&
+                        o.Channel == PasswordResetChannel &&
+                        o.UsedAtUtc == null &&
+                        o.ExpiresAtUtc > now &&
+                        o.Attempts < 5)
+                    .ExecuteUpdateAsync(
+                        setters => setters.SetProperty(
+                            o => o.Attempts,
+                            o => o.Attempts + 1),
+                        cancellationToken);
+
+            if (attemptsUpdated != 1)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return BadRequest(new
+                {
+                    message = "Invalid or expired verification code."
+                });
+            }
+
+            if (!_otpService.VerifyCode(
+                request.OtpCode,
+                otp.CodeHash))
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return BadRequest(new
+                {
+                    message = "Invalid or expired verification code."
+                });
+            }
+
+            // Do not consume the code here.
+            // ResetPassword verifies and consumes it.
+            await transaction.CommitAsync(cancellationToken);
+
+            return Ok(new
+            {
+                message = "Verification code is valid.",
+                canResetPassword = true
+            });
+        }
+
+        // POST: api/Auth/reset-password
+        [EnableRateLimiting("OtpVerifyPolicy")]
+        [HttpPost("reset-password")]
+        public async Task<IActionResult> ResetPassword(
+            [FromBody] ResetPasswordRequest request,
+            CancellationToken cancellationToken)
+        {
+            if (!_environment.IsDevelopment())
+            {
+                return StatusCode(501, new
+                {
+                    message =
+                        "Password reset delivery is not configured yet."
+                });
+            }
+
+            var identifier = request.Identifier.Trim();
+            var isEmail = identifier.Contains('@');
+
+            var normalizedIdentifier = isEmail
+                ? identifier.ToLowerInvariant()
+                : identifier;
+
+            var now = DateTime.UtcNow;
+
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable,
+                    cancellationToken);
+
+            User? user;
+
+            if (isEmail)
+            {
+                user = await _context.Users.FirstOrDefaultAsync(
+                    u => u.Email == normalizedIdentifier &&
+                         u.IsEmailVerified,
+                    cancellationToken);
+            }
+            else
+            {
+                user = await _context.Users.FirstOrDefaultAsync(
+                    u => u.PhoneNumber == normalizedIdentifier &&
+                         u.IsPhoneVerified,
+                    cancellationToken);
+            }
+
+            if (user == null)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return BadRequest(new
+                {
+                    message = "Invalid or expired verification code."
+                });
+            }
+
+            var otp = await _context.OtpVerifications
+                .AsNoTracking()
+                .Where(o =>
+                    o.UserId == user.Id &&
+                    o.Channel == PasswordResetChannel &&
+                    o.TargetValue == normalizedIdentifier &&
+                    o.UsedAtUtc == null)
+                .OrderByDescending(o => o.CreatedAtUtc)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (otp == null ||
+                otp.ExpiresAtUtc <= now ||
+                otp.Attempts >= 5)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return BadRequest(new
+                {
+                    message = "Invalid or expired verification code."
+                });
+            }
+
+            var attemptsUpdated =
+                await _context.OtpVerifications
+                    .Where(o =>
+                        o.Id == otp.Id &&
+                        o.UserId == user.Id &&
+                        o.Channel == PasswordResetChannel &&
+                        o.UsedAtUtc == null &&
+                        o.ExpiresAtUtc > now &&
+                        o.Attempts < 5)
+                    .ExecuteUpdateAsync(
+                        setters => setters.SetProperty(
+                            o => o.Attempts,
+                            o => o.Attempts + 1),
+                        cancellationToken);
+
+            if (attemptsUpdated != 1)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return BadRequest(new
+                {
+                    message = "Invalid or expired verification code."
+                });
+            }
+
+            if (!_otpService.VerifyCode(
+                request.OtpCode,
+                otp.CodeHash))
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return BadRequest(new
+                {
+                    message = "Invalid or expired verification code."
+                });
+            }
+
+            // Consume all unused password-reset codes for this account.
+            await _context.OtpVerifications
+                .Where(o =>
+                    o.UserId == user.Id &&
+                    o.Channel == PasswordResetChannel &&
+                    o.UsedAtUtc == null)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(
+                        o => o.UsedAtUtc,
+                        (DateTime?)now),
+                    cancellationToken);
+
+            // Save the new password using the existing PasswordService.
+            user.PasswordHash =
+                _passwordService.HashPassword(request.NewPassword);
+
+            await _context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return Ok(new
+            {
+                message = "Password has been reset successfully. You can now log in using your new password."
             });
         }
 
