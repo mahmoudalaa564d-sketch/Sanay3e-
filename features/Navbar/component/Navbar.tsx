@@ -1,134 +1,117 @@
-
-import { KeyRound, Menu, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
+import { Menu, X, UserRound } from "lucide-react";
 
-const Navbar = () => {
+export default function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
 
-  const navLinks = [
-    { label: "الخدمات", href: "/" },
-    { label: "كيف يعمل", href: "/" },
-    { label: "انضم كفني", href: "/" },
-    { label: "الرئيسية", href: "/" },
-  ];
+  const token = localStorage.getItem("token");
+  const role = localStorage.getItem("role");
+
+  const accountPath =
+    role === "Admin"
+      ? "/admin/profile"
+      : role === "Artisan"
+        ? "/artisan/profile"
+        : "/customer/profile";
+
+  const closeMenu = () => setIsOpen(false);
 
   return (
-    <header
-      dir="rtl"
-      className="sticky top-0 z-50 border-b border-blue-100/60 bg-white/80 backdrop-blur-xl"
-    >
-      <nav className="mx-auto flex min-h-20 max-w-7xl items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
-        {/* Logo */}
-        <a
-          href="/"
-          className="flex shrink-0 items-center gap-2"
-          aria-label="صنايعي - الصفحة الرئيسية"
-        >
-          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#0966C1] text-white shadow-md shadow-blue-200">
-            <KeyRound size={25} strokeWidth={2.2} />
-          </span>
+    <header className="sticky top-0 z-50 border-b bg-white">
+      <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4">
 
-          <span className="text-2xl font-extrabold tracking-tight text-slate-900">
-            صنايعي
-            <span className="text-[#0966C1]">.</span>
-          </span>
-        </a>
+        {/* Logo */}
+        <Link to="/" className="text-2xl font-bold text-[#0966C1]">
+          صنايعي
+        </Link>
 
         {/* Desktop Links */}
-        <div className="hidden items-center gap-8 lg:flex">
-          {navLinks.map((link) => (
-            <a
-              key={link.href}
-              href={link.href}
-              className="text-lg font-semibold text-slate-600 transition-colors hover:text-[#0966C1]"
-            >
-              {link.label}
-            </a>
-          ))}
-        </div>
+        <nav className="hidden items-center gap-8 md:flex">
+          <Link to="/">الرئيسية</Link>
+          <Link to="/services">الخدمات</Link>
+          <Link to="/how-it-works">كيف يعمل</Link>
+          <Link to="/switch">انضم كفني</Link>
+        </nav>
 
-        {/* Desktop Actions */}
-        <div className="hidden items-center gap-3 lg:flex">
-          <a
-            href="/login"
-            className="rounded-xl text-lg px-4 py-2.5  font-bold text-slate-700 transition-colors hover:bg-blue-50 hover:text-[#0966C1]"
-          >
-            تسجيل الدخول
-          </a>
-
-          <a
-            href="/switch"
-            className="rounded-xl border border-[#0966C1] px-4 py-2.5 text-lg font-bold text-[#0966C1] transition-colors hover:bg-[#0966C1] hover:text-white"
-          >
-            إنشاء حساب
-          </a>
-
-          <a
-            href="/request-technician"
-            className="rounded-xl bg-[#0966C1] px-5 py-3 text-lg font-bold text-white shadow-md shadow-blue-200/60 transition-all hover:-translate-y-0.5 hover:bg-blue-800"
+        {/* Desktop Buttons */}
+        <div className="hidden items-center gap-3 md:flex">
+          <Link
+            to="/request-technician"
+            className="rounded-xl bg-[#0966C1] px-5 py-3 font-bold text-white"
           >
             اطلب فني
-          </a>
+          </Link>
+
+          {token ? (
+            <Link
+              to={accountPath}
+              className="flex items-center gap-2 rounded-xl bg-blue-50 px-4 py-3 font-bold text-[#0966C1]"
+            >
+              <UserRound size={20} />
+              الصفحة الشخصية
+            </Link>
+          ) : (
+            <>
+              <Link to="/login">تسجيل الدخول</Link>
+
+              <Link
+                to="/switch"
+                className="rounded-xl border border-[#0966C1] px-4 py-3 font-bold text-[#0966C1]"
+              >
+                إنشاء حساب
+              </Link>
+            </>
+          )}
         </div>
 
-        {/* Mobile Menu Button */}
+        {/* Mobile Button */}
         <button
-          type="button"
           onClick={() => setIsOpen(!isOpen)}
-          className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 text-slate-700 transition-colors hover:bg-blue-50 lg:hidden"
-          aria-label={isOpen ? "إغلاق القائمة" : "فتح القائمة"}
-          aria-expanded={isOpen}
+          className="md:hidden"
         >
-          {isOpen ? <X size={24} /> : <Menu size={24} />}
+          {isOpen ? <X size={26} /> : <Menu size={26} />}
         </button>
-      </nav>
+      </div>
 
       {/* Mobile Menu */}
       {isOpen && (
-        <div className="border-t border-blue-100 bg-white/95 px-4 pb-5 pt-3 backdrop-blur-xl lg:hidden">
-          <div className="mx-auto flex max-w-7xl flex-col gap-2">
-            {navLinks.map((link) => (
-              <a
-                key={link.href}
-                href={link.href}
-                onClick={() => setIsOpen(false)}
-                className="rounded-xl px-4 py-3 font-semibold text-slate-700 transition-colors hover:bg-blue-50 hover:text-[#0966C1]"
-              >
-                {link.label}
-              </a>
-            ))}
+        <div className="flex flex-col gap-4 border-t p-5 md:hidden">
+          <Link to="/" onClick={closeMenu}>الرئيسية</Link>
+          <Link to="/services" onClick={closeMenu}>الخدمات</Link>
+          <Link to="/how-it-works" onClick={closeMenu}>كيف يعمل</Link>
+          <Link to="/switch" onClick={closeMenu}>انضم كفني</Link>
 
-            <div className="my-2 border-t border-slate-100" />
+          <Link
+            to="/request-technician"
+            onClick={closeMenu}
+            className="rounded-xl bg-[#0966C1] p-3 text-center font-bold text-white"
+          >
+            اطلب فني
+          </Link>
 
+          {token ? (
             <Link
-              to="/login"
-              onClick={() => setIsOpen(false)}
-              className="rounded-xl px-4 py-3 text-center font-bold text-slate-700 hover:bg-blue-50"
+              to={accountPath}
+              onClick={closeMenu}
+              className="flex items-center gap-2"
             >
-              تسجيل الدخول
+              <UserRound size={20} />
+              الصفحة الشخصية
             </Link>
+          ) : (
+            <>
+              <Link to="/login" onClick={closeMenu}>
+                تسجيل الدخول
+              </Link>
 
-            <Link
-              to="/switch"
-              onClick={() => setIsOpen(false)}
-              className="rounded-xl border border-[#0966C1] px-4 py-3 text-center font-bold text-[#0966C1] hover:bg-blue-50"
-            >
-              إنشاء حساب
-            </Link>
-
-            <Link
-              to="/request-technician"
-              onClick={() => setIsOpen(false)}
-              className="rounded-xl bg-[#0966C1] px-4 py-3 text-center font-bold text-white transition-colors hover:bg-blue-800"
-            >
-              اطلب فني
-            </Link>
-          </div>
+              <Link to="/switch" onClick={closeMenu}>
+                إنشاء حساب
+              </Link>
+            </>
+          )}
         </div>
       )}
     </header>
   );
-};
-
-export default Navbar;
+}

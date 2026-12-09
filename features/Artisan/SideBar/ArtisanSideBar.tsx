@@ -9,6 +9,7 @@ import {
   Settings,
   Wrench,
   LogOut,
+  HandCoins,
 } from "lucide-react";
 
 const menuItems = [
@@ -20,17 +21,22 @@ const menuItems = [
   },
   {
     title: "الطلبات المتاحة",
-    path: "/artisan/jobs",
+    path: "/artisan/available-requests",
     icon: BriefcaseBusiness,
   },
   {
+    title: "عروضي",
+    path: "/artisan/pending-offers",
+    icon: HandCoins,
+  },
+  {
     title: "الأعمال النشطة",
-    path: "/artisan/active",
+    path: "/artisan/active-offers",
     icon: ClipboardList,
   },
   {
     title: "الأرباح",
-    path: "/artisan/earnings",
+    path: "/artisan/wallet",
     icon: Wallet,
   },
   {
@@ -51,6 +57,11 @@ const menuItems = [
 ];
 
 const ArtisanSidebar = () => {
+  const handleLogout = () => {
+    localStorage.removeItem("token");
+    window.location.href = "/login";
+  };
+
   return (
     <aside
       dir="rtl"
@@ -118,10 +129,7 @@ const ArtisanSidebar = () => {
       {/* Footer */}
       <div className="border-t border-gray-100 p-4">
         <button
-          onClick={() => {
-            localStorage.removeItem("token");
-            window.location.href = "/login";
-          }}
+          onClick={handleLogout}
           className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold text-red-500 transition hover:bg-red-50"
         >
           <LogOut size={20} />

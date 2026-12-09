@@ -30,7 +30,7 @@ const navItems = [
     badge: "5",
   },
   {
-    path: "/admin/requests",
+    path: "/admin/orders",
     label: "الطلبات",
     icon: ClipboardList,
   },

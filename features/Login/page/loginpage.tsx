@@ -40,6 +40,7 @@ const router = useNavigate();
     try {
      const result= await loginMutation.mutateAsync(data);
 localStorage.setItem("token", result.token);
+localStorage.setItem("role", result.user.role);
 console.log("Login successful:", result.user.role);
 if (result.user.role === "Admin") router("/admin");
 if (result.user.role === "Customer") router("/Customer");

@@ -16,14 +16,28 @@ class CustomerOrdersService {
   }
 
   // إنشاء طلب خدمة
-  async createOrder(data: CreateServiceRequestDto) {
-    const response = await axios.post(this.endpoint, data, {
+  // async createOrder(data: CreateServiceRequestDto) {
+  //   const response = await axios.post(this.endpoint, data, {
+  //     headers: this.getHeaders(),
+  //   });
+
+  //   return response.data;
+  // }
+async createOrder(data: CreateServiceRequestDto) {
+  console.count("CREATE ORDER API CALLED");
+
+  console.log("Request Data:", data);
+
+  const response = await axios.post(
+    this.endpoint,
+    data,
+    {
       headers: this.getHeaders(),
-    });
+    }
+  );
 
-    return response.data;
-  }
-
+  return response.data;
+}
   // جلب التخصصات
   async getSpecialties() {
     const response = await axios.get(

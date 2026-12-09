@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 
 import type { ArtisanRegisterFormData } from "./ArtisanRegisterSchema";
+import { useSpecialties } from "../hooks/useGetSpecialties";
 
 // ==================== Props ====================
 
@@ -45,7 +46,7 @@ export default function ArtisanRegisterForm({
   const labelStyle = "mb-2 block text-sm font-semibold text-gray-700";
 
   const errorStyle = "mt-1 text-xs text-red-500";
-
+   const {data:data2, isLoading:lo, isError :er}=useSpecialties();
   return (
     <div className="min-h-screen bg-slate-50 px-4 py-10 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-3xl">
@@ -203,19 +204,14 @@ export default function ArtisanRegisterForm({
                     defaultValue=""
                     {...register("profession")}
                   >
-                    <option value="" disabled>
-                      اختر مهنتك
-                    </option>
-
-                    <option value="Electrician">كهربائي</option>
-                    <option value="Plumber">سباك</option>
-                    <option value="Carpenter">نجار</option>
-                    <option value="Painter">نقاش</option>
-                    <option value="AC Technician">فني تكييف</option>
-                    <option value="Appliance Technician">
-                      فني أجهزة منزلية
-                    </option>
-                    <option value="Other">أخرى</option>
+                    {data2?.map((specialty: any) => (
+                      <option
+                        key={specialty.id}
+                        value={specialty.name}
+                      >
+                        {specialty.name}
+                      </option>
+                    ))}
                   </select>
 
                   {errors.profession && (
@@ -258,32 +254,39 @@ export default function ArtisanRegisterForm({
 
                 {/* Specialties */}
 
-                <div>
-                  <label className={labelStyle}>
-                    التخصصات
-                  </label>
+<div>
+  <label className={labelStyle}>
+    التخصصات
+  </label>
 
-                  <div className="relative">
-                    <Wrench
-                      size={18}
-                      className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400"
-                    />
+  <div className="relative">
+    <Wrench
+      size={18}
+      className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400"
+    />
 
-                    <input
-                      type="text"
-                      placeholder="مثال: تأسيس كهرباء، صيانة"
-                      className={`${inputStyle} pr-11`}
-                      {...register("specialties")}
-                    />
-                  </div>
+    <select
+      className={`${inputStyle} min-h-32 pr-11`}
+      {...register("specialties")}
+    >
+      {data2?.map((specialty: any) => (
+        <option
+          key={specialty.id}
+          value={specialty.name}
+        >
+          {specialty.name}
+        </option>
+      ))}
+    </select>
+  </div>
 
-                  {errors.specialties && (
-                    <p className={errorStyle}>
-                      {errors.specialties.message}
-                    </p>
-                  )}
-                </div>
-
+ 
+  {errors.specialties && (
+    <p className={errorStyle}>
+      {errors.specialties.message}
+    </p>
+  )}
+</div>
                 {/* Service Types */}
 
                 <div>

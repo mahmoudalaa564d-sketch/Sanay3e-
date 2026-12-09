@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useNavigate, useParams } from "react-router";
-
+import CustomerOffers  from "../component/CustomerOffers";
 import {
   useGetOrderById,
   useCancelOrder,
@@ -264,7 +264,7 @@ const OrderDetailsPage = () => {
             </p>
           )}
         </section>
-
+  <CustomerOffers requestId={orderId} />
         {/* Actions */}
         <div className="flex flex-wrap gap-3 border-t border-gray-100 pt-6">
 
