@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -28,21 +29,24 @@ namespace Sanay3y.API.Controllers
         private readonly HttpClient _httpClient;
         private readonly IConfiguration _configuration;
         private readonly ILogger<WalletTopUpsController> _logger;
+        private readonly IWebHostEnvironment _environment;
 
         public WalletTopUpsController(
             ApplicationDbContext context,
             IHttpClientFactory httpClientFactory,
             IConfiguration configuration,
-            ILogger<WalletTopUpsController> logger)
+            ILogger<WalletTopUpsController> logger,
+            IWebHostEnvironment environment)
         {
             _context = context;
             _httpClient = httpClientFactory.CreateClient();
             _configuration = configuration;
             _logger = logger;
+            _environment = environment;
         }
 
         // POST: api/WalletTopUps
-        // إنشاء طلب شحن المحفظة
+        // إنشاء طلب شحن حقيقي باستخدام Paymob
         [HttpPost]
         public async Task<IActionResult> CreateTopUp(
             [FromBody] CreateWalletTopUpDto input,
@@ -66,18 +70,10 @@ namespace Sanay3y.API.Controllers
                 });
             }
 
-            // تحميل إعدادات Paymob
-            var secretKey =
-                _configuration["Paymob:SecretKey"];
-
-            var publicKey =
-                _configuration["Paymob:PublicKey"];
-
-            var notificationUrl =
-                _configuration["Paymob:NotificationUrl"];
-
-            var redirectionUrl =
-                _configuration["Paymob:RedirectionUrl"];
+            var secretKey = _configuration["Paymob:SecretKey"];
+            var publicKey = _configuration["Paymob:PublicKey"];
+            var notificationUrl = _configuration["Paymob:NotificationUrl"];
+            var redirectionUrl = _configuration["Paymob:RedirectionUrl"];
 
             var integrationIds = _configuration
                 .GetSection("Paymob:IntegrationIds")
@@ -100,11 +96,10 @@ namespace Sanay3y.API.Controllers
             {
                 return StatusCode(503, new
                 {
-                    message = "إعدادات Paymob غير مكتملة. تأكد من المفاتيح وIntegration IDs ورابط HTTPS للإشعارات."
+                    message = "إعدادات Paymob غير مكتملة."
                 });
             }
 
-            // لا نسمح بالشحن إلا لحساب نشط
             var user = await _context.Users
                 .AsNoTracking()
                 .FirstOrDefaultAsync(
@@ -124,11 +119,10 @@ namespace Sanay3y.API.Controllers
             {
                 return BadRequest(new
                 {
-                    message = "أضف بريدًا إلكترونيًا ورقم هاتف إلى حسابك قبل شحن المحفظة."
+                    message = "أضف بريدًا إلكترونيًا ورقم هاتف قبل الشحن."
                 });
             }
 
-            // التأكد من وجود محفظة للمستخدم
             var wallet = await GetOrCreateWalletAsync(
                 userId,
                 cancellationToken);
@@ -141,8 +135,7 @@ namespace Sanay3y.API.Controllers
                 Amount = input.Amount,
                 Currency = "EGP",
                 Provider = "Paymob",
-                SpecialReference =
-                    $"SANAY3Y-TOPUP-{Guid.NewGuid():N}",
+                SpecialReference = $"SANAY3Y-TOPUP-{Guid.NewGuid():N}",
                 Status = "Pending",
                 CreatedAtUtc = now,
                 UpdatedAtUtc = now
@@ -151,17 +144,13 @@ namespace Sanay3y.API.Controllers
             _context.WalletTopUps.Add(topUp);
             await _context.SaveChangesAsync(cancellationToken);
 
-            // Paymob يتعامل بالقروش: 100 جنيه = 10000 قرش
             var amountInCents =
                 decimal.ToInt64(input.Amount * 100m);
 
             var nameParts = user.FullName
-                .Split(
-                    ' ',
-                    StringSplitOptions.RemoveEmptyEntries);
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
-            var firstName =
-                nameParts.FirstOrDefault() ?? "Customer";
+            var firstName = nameParts.FirstOrDefault() ?? "Customer";
 
             var lastName = nameParts.Length > 1
                 ? string.Join(" ", nameParts.Skip(1))
@@ -216,7 +205,7 @@ namespace Sanay3y.API.Controllers
                 {
                     return StatusCode(503, new
                     {
-                        message = "رابط الرجوع إلى الموقع يجب أن يكون HTTPS صالحًا."
+                        message = "رابط الرجوع يجب أن يكون HTTPS صالحًا."
                     });
                 }
 
@@ -251,11 +240,9 @@ namespace Sanay3y.API.Controllers
                     "Could not contact Paymob for top-up {TopUpId}",
                     topUp.Id);
 
-                // نترك العملية Pending؛ فقد يكون الطلب وصل إلى Paymob
-                // رغم تعذر استلام الرد.
                 return StatusCode(502, new
                 {
-                    message = "تعذر تأكيد الاتصال ببوابة الدفع. لا تعاود المحاولة قبل مراجعة العملية.",
+                    message = "تعذر تأكيد الاتصال ببوابة الدفع.",
                     topUpId = topUp.Id,
                     status = topUp.Status
                 });
@@ -272,20 +259,18 @@ namespace Sanay3y.API.Controllers
                     topUp.Status = "Failed";
                     topUp.UpdatedAtUtc = DateTime.UtcNow;
 
-                    await _context.SaveChangesAsync(
-                        cancellationToken);
+                    await _context.SaveChangesAsync(cancellationToken);
 
                     _logger.LogWarning(
-                        "Paymob returned HTTP {StatusCode} for top-up {TopUpId}.",
+                        "Paymob returned HTTP {StatusCode} for top-up {TopUpId}",
                         (int)response.StatusCode,
                         topUp.Id);
 
                     return StatusCode(502, new
                     {
-                        message = "بوابة الدفع لم تقبل إنشاء عملية الشحن.",
+                        message = "بوابة الدفع رفضت إنشاء العملية.",
                         topUpId = topUp.Id,
-                        providerStatusCode =
-                            (int)response.StatusCode
+                        providerStatusCode = (int)response.StatusCode
                     });
                 }
 
@@ -328,8 +313,7 @@ namespace Sanay3y.API.Controllers
                     topUp.Status = "Failed";
                     topUp.UpdatedAtUtc = DateTime.UtcNow;
 
-                    await _context.SaveChangesAsync(
-                        cancellationToken);
+                    await _context.SaveChangesAsync(cancellationToken);
 
                     return StatusCode(502, new
                     {
@@ -344,12 +328,11 @@ namespace Sanay3y.API.Controllers
                     topUp.Status = "Failed";
                     topUp.UpdatedAtUtc = DateTime.UtcNow;
 
-                    await _context.SaveChangesAsync(
-                        cancellationToken);
+                    await _context.SaveChangesAsync(cancellationToken);
 
                     return StatusCode(502, new
                     {
-                        message = "رد بوابة الدفع لا يحتوي على مراجع العملية المطلوبة."
+                        message = "رد بوابة الدفع لا يحتوي على المراجع المطلوبة."
                     });
                 }
 
@@ -357,11 +340,8 @@ namespace Sanay3y.API.Controllers
                 topUp.ProviderOrderId = orderId;
                 topUp.UpdatedAtUtc = DateTime.UtcNow;
 
-                await _context.SaveChangesAsync(
-                    cancellationToken);
+                await _context.SaveChangesAsync(cancellationToken);
 
-                // رابط Unified Checkout باستخدام Public Key
-                // وClient Secret الخاصين بهذه العملية
                 var checkoutUrl =
                     "https://accept.paymob.com/unifiedcheckout/" +
                     $"?publicKey={Uri.EscapeDataString(publicKey)}" +
@@ -375,6 +355,166 @@ namespace Sanay3y.API.Controllers
                     currency = topUp.Currency,
                     status = topUp.Status,
                     checkoutUrl
+                });
+            }
+        }
+
+        // POST: api/WalletTopUps/mock
+        // شحن تجريبي للمحفظة - Development فقط
+        [HttpPost("mock")]
+        public async Task<IActionResult> CreateMockTopUp(
+            [FromBody] CreateWalletTopUpDto input,
+            CancellationToken cancellationToken)
+        {
+            if (!_environment.IsDevelopment())
+            {
+                return NotFound();
+            }
+
+            if (!TryGetUserId(out int userId))
+            {
+                return Unauthorized(new
+                {
+                    message = "تعذر تحديد حساب المستخدم."
+                });
+            }
+
+            if (input.Amount < 1m ||
+                input.Amount > 10000m ||
+                decimal.Round(input.Amount, 2) != input.Amount)
+            {
+                return BadRequest(new
+                {
+                    message = "مبلغ الشحن يجب أن يكون من 1 إلى 10000 جنيه وبحد أقصى منزلتين عشريتين."
+                });
+            }
+
+            var user = await _context.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(
+                    u => u.Id == userId,
+                    cancellationToken);
+
+            if (user == null || user.AccountStatus != "Active")
+            {
+                return StatusCode(403, new
+                {
+                    message = "يجب أن يكون حسابك نشطًا لشحن المحفظة."
+                });
+            }
+
+            var wallet = await GetOrCreateWalletAsync(
+                userId,
+                cancellationToken);
+
+            await using var dbTransaction =
+                await _context.Database.BeginTransactionAsync(
+                    System.Data.IsolationLevel.Serializable,
+                    cancellationToken);
+
+            var now = DateTime.UtcNow;
+            var mockReference = $"SANAY3Y-MOCK-{Guid.NewGuid():N}";
+            var mockTransactionId = $"MOCK-{Guid.NewGuid():N}";
+
+            var topUp = new WalletTopUp
+            {
+                WalletId = wallet.Id,
+                Amount = input.Amount,
+                Currency = "EGP",
+                Provider = "Mock",
+                SpecialReference = mockReference,
+                ProviderTransactionId = mockTransactionId,
+                Status = "Paid",
+                CreatedAtUtc = now,
+                UpdatedAtUtc = now,
+                PaidAtUtc = now
+            };
+
+            try
+            {
+                _context.WalletTopUps.Add(topUp);
+
+                // حفظ طلب الشحن التجريبي أولًا للحصول على Id
+                await _context.SaveChangesAsync(cancellationToken);
+
+                // تحديث الرصيد داخل نفس المعاملة
+                var updatedRows = await _context.Wallets
+                    .Where(w => w.Id == wallet.Id)
+                    .ExecuteUpdateAsync(
+                        setters => setters
+                            .SetProperty(
+                                w => w.Balance,
+                                w => w.Balance + input.Amount)
+                            .SetProperty(
+                                w => w.UpdatedAtUtc,
+                                now),
+                        cancellationToken);
+
+                if (updatedRows != 1)
+                {
+                    await dbTransaction.RollbackAsync(cancellationToken);
+
+                    return StatusCode(500, new
+                    {
+                        message = "تعذر تحديث رصيد المحفظة."
+                    });
+                }
+
+                var newBalance = await _context.Wallets
+                    .AsNoTracking()
+                    .Where(w => w.Id == wallet.Id)
+                    .Select(w => w.Balance)
+                    .SingleAsync(cancellationToken);
+
+                var walletTransaction = new WalletTransaction
+                {
+                    WalletId = wallet.Id,
+                    Type = "TopUp",
+                    Direction = "Credit",
+                    Amount = input.Amount,
+                    BalanceAfter = newBalance,
+                    Status = "Completed",
+                    Description = $"شحن تجريبي للمحفظة - طلب رقم {topUp.Id}",
+                    Provider = "Mock",
+                    ProviderTransactionId = mockTransactionId,
+                    CreatedAtUtc = now
+                };
+
+                _context.WalletTransactions.Add(walletTransaction);
+
+                await _context.SaveChangesAsync(cancellationToken);
+
+                await dbTransaction.CommitAsync(cancellationToken);
+
+                _logger.LogInformation(
+                    "Mock top-up {TopUpId} completed for user {UserId}",
+                    topUp.Id,
+                    userId);
+
+                return Ok(new
+                {
+                    message = "تم شحن المحفظة تجريبيًا بنجاح.",
+                    topUpId = topUp.Id,
+                    amount = topUp.Amount,
+                    currency = topUp.Currency,
+                    provider = topUp.Provider,
+                    status = topUp.Status,
+                    walletBalance = newBalance,
+                    transactionId = mockTransactionId
+                });
+            }
+            catch (Exception ex)
+            {
+                await dbTransaction.RollbackAsync(cancellationToken);
+
+                _logger.LogError(
+                    ex,
+                    "Mock top-up failed for user {UserId}",
+                    userId);
+
+                return StatusCode(500, new
+                {
+                    message = "حدث خطأ أثناء تنفيذ الشحن التجريبي. لم يتم اعتماد العملية."
                 });
             }
         }
